@@ -3,7 +3,7 @@ import { createStage } from "./kit/stage.js";
 import { createAudio } from "./kit/audio.js";
 import { createFx } from "./kit/fx.js";
 import { createInput } from "./kit/input.js";
-import { el, esc, muteButton } from "./kit/ui.js";
+import { el, muteButton } from "./kit/ui.js";
 import { WINDOWS, HEAVEN_AFTER, COLLAPSE_S, HURRY_EVERY, layoutFloors, letterBudgetMs, winPoints, recordPoints, nextOpenIndex } from "./rules.js";
 import { createVoice } from "./voice.js";
 import { createScene } from "./scene.js";
@@ -12,6 +12,12 @@ import { isMrjTeacher, onMrjTeacher } from "./mrj-teacher.js";
 const API = "1.6.0";
 export const VERSION = "2.0";
 const SFX = ["pop", "whoosh", "splash", "thud", "buzz", "chime", "sparkle", "spray", "sizzle", "click", "fanfare", "lose", "boom"];
+
+function haptic(pattern) {
+  try {
+    if (navigator && typeof navigator.vibrate === "function") navigator.vibrate(pattern);
+  } catch (e) {}
+}
 
 export async function startGame(host, { pack, wm, report, packIdHint, voiceParam, quality, studentLabel }) {
   host.innerHTML = "";
@@ -24,24 +30,39 @@ export async function startGame(host, { pack, wm, report, packIdHint, voiceParam
   const S = {
     phase: "tap", pack, packId: pack.pack_id, itemIndex: 0, word: "", itemId: "", item: null,
     floor: 0, floors: 0, rows: [], timerMs: 0, timerMax: 0, letterArmed: false, climbing: false, queuedSlot: null,
-    ladderT: 0, climbT: 0, engulf: 0.12, score: 0, rescued: 0, burned: 0, taps: [], errors: 0, streak: 0, bestStreak: 0,
+    ladderT: 0, climbT: 0, engulf: 0.12, score: 0, displayScore: 0, rescued: 0, burned: 0, taps: [], errors: 0, streak: 0, bestStreak: 0,
     introT: 0, hurryT: 0, winT: 0, loseT: 0, loseStage: "fire", collapseT: 0, slamI: 0, slamT: 0, narrDone: false,
     truckT: 0, heloX: -200, grandmaFly: 0, popSlot: -1, popT: 0, popOk: false, sprayT: 0, sprayTo: null, t: 0,
-    lastRecord: null, roundStartedAt: "", wet: [], tiltT: 0,
+    lastRecord: null, roundStartedAt: "", wet: [], tiltT: 0, hoverSlot: -1, paused: false,
   };
   const scene = createScene(stage, S, fx);
 
   // ---------- HUD (DOM) ----------
   const hud = el(`<div class="hud">
-    <div class="topbar"><span class="pill" id="ff-score">★ 0</span><span class="pill" id="ff-word">Word 1/1</span><span class="pill tries" id="ff-tries">❤️❤️ Tries: 2</span><span class="pill hidden" id="ff-student"></span></div>
+    <div class="topbar">
+      <span class="pill score-pill" id="ff-score">★ 0</span>
+      <span class="pill" id="ff-word">Word 1/1</span>
+      <span class="pill tries" id="ff-tries">❤️❤️ Tries: 2</span>
+      <span class="pill hidden" id="ff-student"></span>
+    </div>
+    <button class="pause-btn hidden" id="ff-pause" type="button" aria-label="Pause game" title="Pause">⏸</button>
     <div class="tries-warn hidden" id="ff-warn">⚠️ Careful! Only 1 try left!</div>
     <div class="combo" id="ff-combo"></div>
     <div class="card" id="ff-start">
-      <div class="badge">🚒</div>
+      <div class="badge float-anim">🚒</div>
       <h1>Firefighter<br/>Spelling</h1>
       <div class="mrj-h2p" id="mrj-h2p"><h2>HOW TO PLAY</h2><ul class="mrj-h2p-list"><li><span class="ic">👂</span>Listen to the word.</li><li><span class="ic">🔥</span>Spell it: one letter on each floor.</li><li><span class="ic">🪟</span>Pick the window with the next letter.</li><li><span class="ic">👵</span>Spell it fast to save Grandma!</li><li><span class="ic">❤️</span>Only 2 tries per word. 2 wrong letters = the house falls!</li></ul><div class="mrj-h2p-ctl"><div class="ctl"><b>💻 Computer</b><span>🖱️ Click a window</span><span><kbd>1</kbd>–<kbd>5</kbd> pick a window</span><span><kbd>Enter</kbd> start</span></div><div class="ctl"><b>📱 Touch</b><span>👆 Tap a window</span><span>👆 Tap to start</span></div></div></div>
-      <button class="go" id="ff-go" type="button">TAP TO PLAY</button>
+      <button class="go pulse-cta" id="ff-go" type="button">TAP TO PLAY</button>
       ${wm ? "" : `<p class="how"><a href="./how-to-play.html" target="_blank" rel="noopener">How to play</a></p>`}
+    </div>
+    <div class="card hidden" id="ff-pause-card">
+      <div class="badge">⏸️</div>
+      <h2>Paused</h2>
+      <p class="lead">Grandma is waiting on the roof!</p>
+      <div class="row">
+        <button class="go" id="ff-resume" type="button">RESUME</button>
+        <button class="go blue" id="ff-pause-restart" type="button">RESTART</button>
+      </div>
     </div>
     <div class="card hidden" id="ff-lose"><h2 id="ff-lose-word"></h2><p class="lead">Now you know. Try again!</p>
       <div class="row"><button class="go" id="ff-retry" type="button">TRY AGAIN</button><button class="go blue" id="ff-skip" type="button">SKIP</button></div></div>
@@ -54,20 +75,52 @@ export async function startGame(host, { pack, wm, report, packIdHint, voiceParam
   const $ = (id) => hud.querySelector("#" + id);
   if (studentLabel) { $("ff-student").textContent = studentLabel; $("ff-student").classList.remove("hidden"); }
   const n = () => (S.pack.items || []).length;
-  function hudUpdate(bump) {
-    $("ff-score").textContent = "★ " + S.score;
+
+  const canPause = () => S.phase === "play" || S.phase === "intro" || S.phase === "truck";
+  function syncPauseBtn() {
+    const btn = $("ff-pause");
+    btn.classList.toggle("hidden", !canPause() && !S.paused);
+    btn.textContent = S.paused ? "▶" : "⏸";
+    btn.setAttribute("aria-pressed", S.paused ? "true" : "false");
+  }
+  function setPaused(on) {
+    if (on && !canPause()) return;
+    if (S.paused === on) return;
+    S.paused = !!on;
+    show("ff-pause-card", S.paused);
+    syncPauseBtn();
+    audio.play("click", { vol: 0.7 });
+    if (S.paused) {
+      voice.stopGrandma();
+    }
+  }
+
+  function hudUpdate(bump, hurtTries) {
+    $("ff-score").textContent = "★ " + Math.round(S.displayScore);
     $("ff-word").textContent = `Word ${Math.min(n(), S.itemIndex + 1)}/${n()}`;
     const tr = $("ff-tries"); const left = S.tries == null ? 2 : S.tries;
-    tr.textContent = `${"❤️".repeat(left)}${"🤍".repeat(2 - left)} Tries: ${left}`; tr.classList.toggle("low", left <= 1);
+    tr.textContent = `${"❤️".repeat(left)}${"🤍".repeat(2 - left)} Tries: ${left}`;
+    tr.classList.toggle("low", left <= 1);
+    if (hurtTries) { tr.classList.remove("hurt"); void tr.offsetWidth; tr.classList.add("hurt"); }
     if (bump) { const p = $("ff-score"); p.classList.remove("bump"); void p.offsetWidth; p.classList.add("bump"); }
+    syncPauseBtn();
   }
+
   function comboShow() {
     const c = $("ff-combo");
-    if (S.streak >= 3) { c.textContent = `🔥 ${S.streak} in a row!`; c.classList.remove("on"); void c.offsetWidth; c.classList.add("on"); }
-    else c.classList.remove("on");
+    if (S.streak >= 3) {
+      const label = S.streak >= 8 ? `🌟 ${S.streak}× HERO!` : S.streak >= 5 ? `⚡ ${S.streak}× SUPER!` : `🔥 ${S.streak} in a row!`;
+      c.textContent = label;
+      c.classList.toggle("super", S.streak >= 5);
+      c.classList.remove("on");
+      void c.offsetWidth;
+      c.classList.add("on");
+    } else {
+      c.classList.remove("on", "super");
+    }
   }
   const show = (id, on) => $(id).classList.toggle("hidden", !on);
-  function fade(fn) { const f = $("ff-fade"); f.classList.add("on"); setTimeout(() => { fn(); f.classList.remove("on"); }, 330); }
+  function fade(fn) { const f = $("ff-fade"); f.classList.add("on"); setTimeout(() => { fn(); f.classList.remove("on"); }, 280); }
 
   // ---------- record (memory only; the cloud copy goes through MRJ_SCORES) ----------
   function record(fields) {
@@ -86,11 +139,16 @@ export async function startGame(host, { pack, wm, report, packIdHint, voiceParam
   function armTimer() { S.timerMax = letterBudgetMs(S.pack); S.timerMs = S.timerMax; S.letterArmed = true; }
   function startWord(index) {
     if (!n()) { S.phase = "tap"; caption("No words in this set."); return; }
+    S.paused = false;
+    show("ff-pause-card", false);
     S.itemIndex = ((index % n()) + n()) % n();
     const it = S.pack.items[S.itemIndex];
-    Object.assign(S, { item: it, word: it.word.toLowerCase(), itemId: it.item_id, floors: it.word.length, floor: 0, queuedSlot: null, letterArmed: false,
+    Object.assign(S, {
+      item: it, word: it.word.toLowerCase(), itemId: it.item_id, floors: it.word.length, floor: 0, queuedSlot: null, letterArmed: false,
       introT: 0, hurryT: 0, slamI: 0, slamT: 0, winT: 0, loseT: 0, heloX: -200, grandmaFly: 0, climbing: false, ladderT: 0, climbT: 0,
-      engulf: 0.12, taps: [], errors: 0, tries: 2, loseKind: "", crumbleT: 0, overShown: false, roundStartedAt: new Date().toISOString(), popSlot: -1, popT: 0, wet: [], sprayT: 0 });
+      engulf: 0.12, taps: [], errors: 0, tries: 2, loseKind: "", crumbleT: 0, overShown: false, roundStartedAt: new Date().toISOString(),
+      popSlot: -1, popT: 0, wet: [], sprayT: 0, hoverSlot: -1,
+    });
     show("ff-warn", false);
     armTimer();
     S.rows = layoutFloors(S.word, S.itemIndex);
@@ -100,7 +158,7 @@ export async function startGame(host, { pack, wm, report, packIdHint, voiceParam
     voice.announce(S.word, it);
     const nx = S.pack.items[S.itemIndex + 1]; if (nx) voice.preloadWord(nx.word, nx);
   }
-  function beginPlay() { S.phase = "play"; S.queuedSlot = null; armTimer(); S.hurryT = 0; }
+  function beginPlay() { S.phase = "play"; S.queuedSlot = null; armTimer(); S.hurryT = 0; syncPauseBtn(); }
   function nextWord() {
     if (wm) {
       if (!n() || S.itemIndex >= n() - 1) {
@@ -115,26 +173,45 @@ export async function startGame(host, { pack, wm, report, packIdHint, voiceParam
   }
   function results() {
     S.phase = "results";
-    audio.stopMusic(); setTimeout(() => { if (S.phase === "results") { voice.stop(); voice.stopGrandma(); audio.stopAll(); } }, 3500); // run end: music off, then AudioContext suspended
+    S.paused = false;
+    S.displayScore = S.score;
+    syncPauseBtn();
+    audio.stopMusic(); setTimeout(() => { if (S.phase === "results") { voice.stop(); voice.stopGrandma(); audio.stopAll(); } }, 3500);
     caption(`Done. Score ${S.score}.`);
     voice.thanks();
     audio.play("fanfare");
-    fx.confetti(stage.w / 2, stage.h * 0.3, 120);
+    haptic([25, 35, 25, 35, 60]);
+    fx.confetti(stage.w / 2, stage.h * 0.28, 120);
     const total = n(), stars = S.rescued >= total ? 3 : S.rescued >= Math.ceil(total * 0.6) ? 2 : S.rescued > 0 ? 1 : 0;
+    const rank = stars === 3 ? "Fire Chief!" : stars === 2 ? "Super Rescuer!" : stars === 1 ? "Brave Hero!" : "Good Try!";
+    const starSpans = [0, 1, 2].map((i) => `<span class="star ${i < stars ? "lit" : "dim"}" style="--d:${i * 0.16}s">★</span>`).join("");
     const end = $("ff-end");
-    end.innerHTML = `<div class="badge">🏆</div><h2>Rescue done!</h2>
-      <div class="stars">${"★".repeat(stars)}<span class="dim">${"★".repeat(3 - stars)}</span></div>
+    end.innerHTML = `<div class="badge float-anim">🏆</div><h2>${rank}</h2>
+      <div class="stars">${starSpans}</div>
       <div class="stats"><div><b>${S.rescued}</b><span>saved</span></div><div><b>${S.burned}</b><span>fires</span></div><div><b>${total}</b><span>words</span></div></div>
-      <p class="big">Score <b>${S.score}</b></p>${S.bestStreak >= 3 ? `<p class="lead">Best streak: ${S.bestStreak} letters 🔥</p>` : ""}
-      <button class="go" id="ff-again" type="button">PLAY AGAIN</button>`;
+      <p class="big">Score <b id="ff-end-score">0</b></p>${S.bestStreak >= 3 ? `<p class="lead">Best streak: ${S.bestStreak} letters 🔥</p>` : ""}
+      <button class="go pulse-cta" id="ff-again" type="button">ONE MORE GO!</button>`;
     show("ff-end", true);
+    // Animated score reveal on results card
+    const scoreEl = end.querySelector("#ff-end-score");
+    const t0 = performance.now(), target = S.score;
+    const stepScore = (now) => {
+      if (S.phase !== "results") return;
+      const k = Math.min(1, (now - t0) / 700);
+      scoreEl.textContent = String(Math.round(target * (1 - Math.pow(1 - k, 3))));
+      if (k < 1) requestAnimationFrame(stepScore);
+    };
+    requestAnimationFrame(stepScore);
+    for (let i = 0; i < stars; i++) {
+      setTimeout(() => { if (S.phase === "results") audio.play(i === 2 ? "sparkle" : "chime", { vol: 0.45, rate: 1 + i * 0.12 }); }, 180 + i * 160);
+    }
     end.querySelector("#ff-again").addEventListener("click", () => { audio.play("click"); playAgain(); });
   }
   function playAgain() {
     voice.stop(); voice.stopGrandma(); audio.unlock(); audio.startMusic();
     report.resetForReplay();
-    Object.assign(S, { score: 0, rescued: 0, burned: 0, streak: 0, bestStreak: 0 });
-    show("ff-end", false); show("ff-over", false);
+    Object.assign(S, { score: 0, displayScore: 0, rescued: 0, burned: 0, streak: 0, bestStreak: 0, paused: false });
+    show("ff-end", false); show("ff-over", false); show("ff-pause-card", false);
     fade(() => startWord(0));
   }
   function tryAgain() { voice.stop(); voice.stopGrandma(); show("ff-lose", false); fade(() => startWord(S.itemIndex)); }
@@ -142,8 +219,10 @@ export async function startGame(host, { pack, wm, report, packIdHint, voiceParam
   function tapToPlay() {
     audio.unlock(); audio.startMusic(); voice.preload();
     audio.play("click");
+    haptic(12);
     show("ff-start", false);
     S.phase = "truck"; S.truckT = 0;
+    syncPauseBtn();
   }
   function onCorrect(slot) {
     if (S.climbing) return;
@@ -152,13 +231,25 @@ export async function startGame(host, { pack, wm, report, packIdHint, voiceParam
     S.climbing = true; S.ladderT = 0; S.climbT = 0;
     S.wet[S.floor] = slot;
     const r = scene.windowRect(S.floor, slot);
-    S.sprayT = 0.55; S.sprayTo = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    S.sprayT = 0.55; S.sprayTo = { x: cx, y: cy };
     audio.play("spray", { vol: 0.7 }); audio.play("sizzle", { vol: 0.5, delay: 0.18 });
     audio.combo(S.streak);
+    if (S.streak === 5 || S.streak === 8 || S.streak >= 10) audio.play("sparkle", { vol: 0.55, delay: 0.08 });
+    haptic(S.streak >= 5 ? [14, 20, 18] : 12);
     voice.letter(S.rows[S.floor][slot]);
-    fx.burst(r.x + r.w / 2, r.y + r.h / 2, { n: 26, color: ["#bfe9ff", "#ffffff", "#7fd0ff"], speed: 260, size: 6, life: 0.7, grav: 300 });
-    fx.float(r.x + r.w / 2, r.y - 6, S.streak >= 3 ? `${S.rows[S.floor][slot]} ×${S.streak}` : S.rows[S.floor][slot], { color: "#9dffb0", size: 34 });
-    fx.flash("#bfe9ff", 0.18);
+
+    // Water splash + expanding impact ring + escalating streak stars/confetti
+    fx.ring(cx, cy, { color: S.streak >= 3 ? "#8ef7ff" : "#bfe9ff", r0: 10, r1: S.streak >= 5 ? 78 : 58, lineWidth: 5, life: 0.36 });
+    fx.burst(cx, cy, { n: S.streak >= 3 ? 32 : 24, color: ["#bfe9ff", "#ffffff", "#7fd0ff"], speed: 270, size: 6, life: 0.7, grav: 300 });
+    if (S.streak >= 3) {
+      fx.burst(cx, cy, { n: S.streak >= 5 ? 14 : 8, color: ["#ffe45e", "#ffffff", "#7cf7ff"], speed: 250, size: 7, life: 0.85, grav: 160, shape: "star" });
+    }
+    if (S.streak >= 8) fx.confetti(cx, cy, 22);
+
+    const floatLabel = S.streak >= 3 ? `${S.rows[S.floor][slot]} ×${S.streak}` : S.rows[S.floor][slot];
+    fx.float(cx, r.y - 6, floatLabel, { color: S.streak >= 5 ? "#ffe866" : "#9dffb0", size: S.streak >= 5 ? 38 : 34 });
+    fx.flash(S.streak >= 5 ? "#d6fbff" : "#bfe9ff", 0.16);
     comboShow();
   }
   function finishClimb() {
@@ -172,34 +263,44 @@ export async function startGame(host, { pack, wm, report, packIdHint, voiceParam
   }
   function onWrong(slot) {
     audio.play("buzz", { vol: 0.8 }); audio.play("whoosh", { vol: 0.5, rate: 0.7 });
+    haptic([32, 28, 45]);
     S.streak = 0; comboShow();
     S.engulf = 1;
-    fx.shake(12); fx.flash("#ff3b1a", 0.22);
+    fx.hitStop(0.055);
+    fx.shake(13); fx.flash("#ff3b1a", 0.24);
     const r = scene.windowRect(S.floor, slot);
-    fx.burst(r.x + r.w / 2, r.y + r.h / 2, { n: 22, color: ["#ff7a1a", "#ffd23f", "#ff3b1a"], speed: 240, size: 6, life: 0.6, grav: -200 });
-    fx.float(r.x + r.w / 2, r.y - 6, "✗", { color: "#ff6a5a", size: 36 });
+    const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    fx.ring(cx, cy, { color: "#ff5c40", r0: 8, r1: 64, lineWidth: 5, life: 0.34 });
+    fx.burst(cx, cy, { n: 24, color: ["#ff7a1a", "#ffd23f", "#ff3b1a"], speed: 250, size: 6, life: 0.62, grav: -200 });
+    fx.float(cx, r.y - 6, "✗", { color: "#ff6a5a", size: 38 });
     voice.no(S.word);
   }
   function winRound() {
     S.phase = "win"; S.winT = 0; S.rescued += 1;
+    syncPauseBtn();
     const pts = winPoints(S.timerMs);
     S.score += pts;
     audio.play("fanfare"); audio.play("sparkle", { delay: 0.25 });
+    haptic([20, 30, 20, 30, 50]);
     voice.thanks();
     record({ result: "win", won: true, correct: 1 });
     report.markPassed(S.itemId);
     report.postRoundScore(S, true);
     const g = scene.grandmaPos();
-    fx.confetti(g.x, g.y, 90);
+    fx.ring(g.x, g.y, { color: "#ffe066", r0: 14, r1: 120, lineWidth: 6, life: 0.55 });
+    fx.burst(g.x, g.y, { n: 18, color: ["#ffe45e", "#ffffff", "#ff82a9"], speed: 280, size: 8, life: 1.0, grav: 120, shape: "star" });
+    fx.confetti(g.x, g.y, 95);
     fx.float(stage.w / 2, stage.h * 0.3, `+${pts}`, { color: "#ffe066", size: 54, life: 1.5 });
     hudUpdate(true);
   }
   // 2nd wrong try: the burning house crumbles, Grandma is lost (cartoon), run over.
   function houseFalls() {
     voice.stopGrandma(); voice.stop(); show("ff-warn", false);
-    Object.assign(S, { phase: "lose", loseKind: "tries", loseStage: "crumble", crumbleT: 0, loseT: 0, engulf: 1, letterArmed: false, climbing: false, queuedSlot: null, streak: 0, overShown: false });
-    S.burned += 1; comboShow();
+    Object.assign(S, { phase: "lose", loseKind: "tries", loseStage: "crumble", crumbleT: 0, loseT: 0, engulf: 1, letterArmed: false, climbing: false, queuedSlot: null, streak: 0, overShown: false, paused: false });
+    S.burned += 1; comboShow(); syncPauseBtn();
     audio.play("buzz", { vol: 0.8 }); audio.play("boom", { vol: 1, delay: 0.15 }); audio.play("thud", { vol: 1, delay: 0.55 }); audio.play("boom", { vol: 0.8, rate: 0.6, delay: 0.9 }); audio.play("lose", { vol: 0.8, delay: 1.6 });
+    haptic([55, 35, 85]);
+    fx.hitStop(0.07);
     fx.shake(30); fx.flash("#ff6a1a", 0.45);
     scene.crumble();
     record({ result: "lose", won: false, correct: 0, reason: "tries" });
@@ -208,23 +309,25 @@ export async function startGame(host, { pack, wm, report, packIdHint, voiceParam
   }
   function showOver() {
     if (S.overShown) return; S.overShown = true; S.phase = "over";
+    syncPauseBtn();
     $("ff-over-word").textContent = S.word.toUpperCase(); show("ff-over", true);
-    audio.stopMusic(); setTimeout(() => { if (S.phase === "over") { voice.stop(); voice.stopGrandma(); audio.stopAll(); } }, 2500); // run end
+    audio.stopMusic(); setTimeout(() => { if (S.phase === "over") { voice.stop(); voice.stopGrandma(); audio.stopAll(); } }, 2500);
   }
   function loseRound() {
     if (S.phase === "lose") return;
     if (S.climbing || !S.letterArmed) return;
     voice.stopGrandma(); voice.stop();
-    Object.assign(S, { phase: "lose", engulf: 1, loseT: 0, loseStage: "fire", collapseT: 0, slamI: -1, slamT: 0, narrDone: false, streak: 0 });
+    Object.assign(S, { phase: "lose", engulf: 1, loseT: 0, loseStage: "fire", collapseT: 0, slamI: -1, slamT: 0, narrDone: false, streak: 0, paused: false });
     S.burned += 1;
-    comboShow();
+    comboShow(); syncPauseBtn();
     audio.play("boom"); audio.play("lose", { delay: 0.3 });
+    haptic([45, 35, 70]);
     fx.shake(22); fx.flash("#ff6a1a", 0.5);
     record({ result: "lose", won: false, correct: 0 });
     report.postRoundScore(S, false);
   }
   function tapWindow(slot) {
-    if (S.phase !== "play") return;
+    if (S.phase !== "play" || S.paused) return;
     if (slot < 0 || slot >= WINDOWS) return;
     if (S.climbing) { S.queuedSlot = slot; return; }
     if (S.floor >= S.floors) return;
@@ -237,7 +340,7 @@ export async function startGame(host, { pack, wm, report, packIdHint, voiceParam
     else {
       // a TRY = one wrong window (letter) click. 2 tries per word; the 2nd miss ends the run.
       if (!isMrjTeacher()) {
-        S.errors += 1; S.tries = Math.max(0, S.tries - 1); hudUpdate();
+        S.errors += 1; S.tries = Math.max(0, S.tries - 1); hudUpdate(false, true);
         if (S.tries <= 0) return houseFalls();
       }
       onWrong(slot);
@@ -250,11 +353,32 @@ export async function startGame(host, { pack, wm, report, packIdHint, voiceParam
   $("ff-over-again").addEventListener("click", () => { audio.unlock(); audio.play("click"); playAgain(); });
   $("ff-retry").addEventListener("click", () => { audio.play("click"); tryAgain(); });
   $("ff-skip").addEventListener("click", () => { audio.play("click"); skipWord(); });
-  const keys = { Enter: "enter", " ": "enter", 1: "w0", 2: "w1", 3: "w2", 4: "w3", 5: "w4" };
+  $("ff-pause").addEventListener("click", (e) => { e.stopPropagation(); audio.unlock(); setPaused(!S.paused); });
+  $("ff-resume").addEventListener("click", () => { audio.unlock(); setPaused(false); });
+  $("ff-pause-restart").addEventListener("click", () => { audio.unlock(); audio.play("click"); setPaused(false); playAgain(); });
+
+  stage.canvas.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "touch" || S.phase !== "play" || S.paused) { S.hoverSlot = -1; return; }
+    const r = stage.canvas.getBoundingClientRect();
+    S.hoverSlot = scene.hitWindow(e.clientX - r.left, e.clientY - r.top);
+    stage.canvas.style.cursor = S.hoverSlot >= 0 ? "pointer" : "default";
+  });
+  stage.canvas.addEventListener("pointerleave", () => { S.hoverSlot = -1; stage.canvas.style.cursor = "default"; });
+
+  const keys = { Enter: "enter", " ": "enter", Escape: "pause", p: "pause", P: "pause", 1: "w0", 2: "w1", 3: "w2", 4: "w3", 5: "w4" };
   createInput(host, {
     keys,
     onKey(a) {
       audio.unlock();
+      if (a === "pause") {
+        if (S.paused) setPaused(false);
+        else if (canPause()) setPaused(true);
+        return;
+      }
+      if (S.paused) {
+        if (a === "enter") setPaused(false);
+        return;
+      }
       if (a === "enter") {
         if (S.phase === "tap" && n()) tapToPlay();
         else if (S.phase === "lose" && !$("ff-lose").classList.contains("hidden")) tryAgain();
@@ -265,6 +389,7 @@ export async function startGame(host, { pack, wm, report, packIdHint, voiceParam
     },
     onTap(x, y) {
       audio.unlock();
+      if (S.paused) return;
       if (S.phase === "tap" && n()) return tapToPlay();
       if (S.phase !== "play") return;
       const slot = scene.hitWindow(x, y);
@@ -274,6 +399,16 @@ export async function startGame(host, { pack, wm, report, packIdHint, voiceParam
 
   // ---------- update ----------
   function update(dt) {
+    // Animate score roll-up smoothly even during win/transitions
+    if (S.displayScore < S.score) {
+      const diff = S.score - S.displayScore;
+      S.displayScore = Math.min(S.score, S.displayScore + Math.max(diff * dt * 7, 45 * dt));
+      $("ff-score").textContent = "★ " + Math.round(S.displayScore);
+    }
+
+    if (S.paused) return;
+    if (fx.consumeHitStop(dt)) { fx.update(dt * 0.25); return; }
+
     S.t += dt;
     if (S.popT > 0) S.popT = Math.max(0, S.popT - dt * 2.2);
     if (S.sprayT > 0) S.sprayT = Math.max(0, S.sprayT - dt);
@@ -330,7 +465,7 @@ export async function startGame(host, { pack, wm, report, packIdHint, voiceParam
     fx.update(dt);
   }
 
-  stage.run((dt, st) => { update(dt); scene.draw(dt); });
+  stage.run((dt) => { update(dt); scene.draw(S.paused ? 0 : dt); });
 
   // Word Master close / tab hidden / page unload: stop all sound
   const mrjHardStop = () => { voice.stop(); voice.stopGrandma(); audio.stopAll(); };

@@ -1,30 +1,35 @@
-:root { --ink: #1d2b45; --ok: #3ddc84; --bad: #ff5468; --gold: #ffcf3f; font-family: Fredoka, system-ui, sans-serif; }
+:root { --ink: #1b2745; --ok: #3ddc84; --bad: #ff5468; --gold: #ffd43b; font-family: Fredoka, system-ui, sans-serif; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1830; touch-action: manipulation; user-select: none; -webkit-user-select: none; overscroll-behavior: none; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1744; touch-action: manipulation; user-select: none; -webkit-user-select: none; overscroll-behavior: none; }
 #app { position: fixed; inset: 0; }
 canvas.stage { position: absolute; inset: 0; display: block; }
 .hud { position: absolute; inset: 0; pointer-events: none; }
 .hud > * { pointer-events: auto; }
-.topbar { position: absolute; top: max(8px, env(safe-area-inset-top)); left: 8px; right: 60px; display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none; }
-.pill { background: rgba(10, 20, 45, .62); color: #fff; border-radius: 999px; padding: 5px 12px; font-weight: 700; font-size: clamp(13px, 2.2vw, 17px); backdrop-filter: blur(4px); box-shadow: 0 2px 8px rgba(0,0,0,.2); transition: transform .2s; }
-.pill.bump { animation: bump .35s; }
-@keyframes bump { 40% { transform: scale(1.25); } }
-.mute { position: absolute; top: max(8px, env(safe-area-inset-top)); right: 8px; width: 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(10,20,45,.62); color: #fff; font-size: 20px; cursor: pointer; z-index: 20; }
-.card { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(92vw, 460px); max-height: 92vh; overflow: auto; background: rgba(255,255,255,.96); color: var(--ink); border-radius: 26px; padding: 22px 22px 18px; text-align: center; box-shadow: 0 18px 60px rgba(0,0,0,.35); animation: cardIn .45s cubic-bezier(.2,1.4,.4,1); z-index: 10; }
-.card h1, .card h2 { margin: 4px 0 8px; font-size: clamp(26px, 6vw, 38px); }
-.card p { margin: 6px 0; font-size: 17px; line-height: 1.35; }
-.card .lead { opacity: .8; }
-@keyframes cardIn { from { opacity: 0; transform: translate(-50%, -40%) scale(.85); } }
-.go { margin-top: 12px; font: 700 22px Fredoka, system-ui, sans-serif; color: #fff; background: linear-gradient(#4fd16a, #25a046); border: 0; border-bottom: 5px solid #1b7a35; border-radius: 18px; padding: 12px 34px; cursor: pointer; }
+.topbar { position: absolute; top: max(8px, env(safe-area-inset-top)); left: max(8px, env(safe-area-inset-left)); right: 108px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; pointer-events: none; z-index: 5; }
+.pill { background: rgba(14, 22, 58, .78); color: #fff; border: 1.5px solid rgba(255, 232, 175, .28); border-radius: 999px; padding: 5px 12px; font-weight: 700; font-size: clamp(12px, 2.2vw, 17px); backdrop-filter: blur(6px); box-shadow: 0 3px 10px rgba(0,0,0,.28); transition: transform .2s, background-color .2s; white-space: nowrap; }
+.pill.bump { animation: bump .38s cubic-bezier(.2,1.5,.4,1); }
+@keyframes bump { 40% { transform: scale(1.24); } }
+.mute, .pause-btn { position: absolute; top: max(8px, env(safe-area-inset-top)); width: 44px; height: 44px; border-radius: 50%; border: 1.5px solid rgba(255,232,175,.32); background: rgba(14,22,58,.78); color: #fff; font-size: 19px; line-height: 1; display: grid; place-items: center; cursor: pointer; z-index: 20; backdrop-filter: blur(6px); box-shadow: 0 3px 10px rgba(0,0,0,.28); transition: transform .12s, background-color .15s; }
+.mute { right: max(8px, env(safe-area-inset-right)); }
+.pause-btn { right: calc(max(8px, env(safe-area-inset-right)) + 50px); }
+.mute:active, .pause-btn:active { transform: scale(.9); }
+.card { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(92vw, 460px); max-height: 92vh; overflow: auto; background: linear-gradient(180deg, #ffffff 0%, #fffaf0 100%); color: var(--ink); border: 3px solid #ffe49c; border-radius: 28px; padding: 20px 22px 18px; text-align: center; box-shadow: 0 20px 60px rgba(6,10,32,.5), 0 0 0 1px rgba(255,255,255,.5) inset; animation: cardIn .42s cubic-bezier(.2,1.35,.4,1); z-index: 10; }
+.card h1, .card h2 { margin: 4px 0 8px; font-size: clamp(24px, 5.8vw, 38px); }
+.card p { margin: 6px 0; font-size: 16px; line-height: 1.35; }
+.card .lead { opacity: .82; }
+@keyframes cardIn { from { opacity: 0; transform: translate(-50%, -42%) scale(.86); } }
+.go { margin-top: 10px; font: 700 21px Fredoka, system-ui, sans-serif; letter-spacing: .03em; color: #fff; text-shadow: 0 2px 0 rgba(0,0,0,.2); background: linear-gradient(180deg, #5be078 0%, #24a849 100%); border: 0; border-bottom: 5px solid #187a34; border-radius: 18px; padding: 12px 32px; cursor: pointer; box-shadow: 0 6px 16px rgba(24,122,52,.35); transition: transform .1s, filter .15s; min-height: 46px; }
+.go:hover { filter: brightness(1.05); }
 .go:active { transform: translateY(3px); border-bottom-width: 2px; }
 .go[disabled] { filter: grayscale(1); opacity: .6; }
 .drop { display: block; margin: 12px auto 0; padding: 10px; border: 2px dashed #9ab; border-radius: 14px; font-size: 14px; cursor: pointer; color: #456; }
 .drop.over { background: #e7f6ff; }
 .how a { color: #2a6fd6; font-size: 14px; }
-.stars { font-size: 34px; letter-spacing: 4px; }
+.stars { font-size: 38px; letter-spacing: 6px; margin: 2px 0 6px; }
 .hidden { display: none !important; }
 .fatal { color: #fff; text-align: center; padding: 40px 20px; font-family: Fredoka, system-ui, sans-serif; }
-.combo { position: absolute; right: 12px; top: 64px; color: var(--gold); font-weight: 700; font-size: 26px; text-shadow: 0 3px 0 rgba(0,0,0,.35); opacity: 0; transition: opacity .2s; pointer-events: none; }
-.combo.on { opacity: 1; animation: bump .35s; }
-.fade { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity .35s; z-index: 30; }
+.combo { position: absolute; right: max(12px, env(safe-area-inset-right)); top: 62px; color: var(--gold); font-weight: 700; font-size: clamp(20px, 4vw, 28px); text-shadow: 0 3px 0 rgba(20,10,36,.7), 0 0 14px rgba(255,190,40,.45); opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 6; }
+.combo.on { opacity: 1; animation: bump .38s cubic-bezier(.2,1.5,.4,1); }
+.combo.super { color: #8ef7ff; text-shadow: 0 3px 0 rgba(12,24,60,.8), 0 0 18px rgba(100,240,255,.65); }
+.fade { position: absolute; inset: 0; background: #0d1744; opacity: 0; pointer-events: none; transition: opacity .28s ease; z-index: 30; }
 .fade.on { opacity: 1; }
